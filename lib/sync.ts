@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { easternDate } from "./money";
-import { AcctInvoice, Deps, LedgerRow, PcPayment, ProviderError } from "./types";
+import { AcctInvoice, AcctPayment, Deps, ExternalPaymentRow, LedgerRow, PcInvoicePayment, PcPayment, ProviderError } from "./types";
 
 const REVERSED = new Set(["returned", "voided", "chargebacked"]);
 /** Attempts that never took money. Nothing to post, nothing to wait for. */
@@ -8,7 +8,32 @@ const DEAD = new Set(["declined", "failed", "error", "expired", "cancelled", "ca
 const REFUND_DONE = new Set(["refunded", "refundSettled"]);
 const REFUND_STATES = new Set(["refunded", "refundSettled", "refundRequested", "refundFailed"]);
 
+/** Pay Center's words for money that did not go through a gateway. */
+const EXTERNAL_TYPES = new Set(["external", "manual", "cash", "check", "cheque", "other", "offline"]);
+
 export interface Result { status: string; [k: string]: unknown }
+
+const externalIdFor = (kind: string, accountId: string, paymentId: string) => `${kind}:${accountId}:payment:${paymentId}`;
+
+/** A payment this service created in the accounting system (card/ACH posted from Pay Center) carries this note. */
+export const isOurPosting = (p: AcctPayment) => /^Pay Center (card|ACH) payment /.test(p.note ?? "");
+
+function displayNameFor(p: AcctPayment): string {
+  const type = (p.type || "Other").trim();
+  const note = (p.note || "").trim();
+  // "Check #4521" reads better on the customer's page than "Check — Check #4521".
+  if (note && note.toLowerCase().startsWith(type.toLowerCase())) return note.slice(0, 60);
+  return (note ? `${type} — ${note}` : type).slice(0, 60);
+}
+
+function externalEntry(kind: string, accountId: string, p: AcctPayment): PcInvoicePayment {
+  return {
+    externalId: externalIdFor(kind, accountId, p.id),
+    amount: p.cents,
+    paidOn: `${p.date}T12:00:00Z`,
+    displayName: displayNameFor(p),
+  };
+}
 
 function fingerprint(body: Record<string, unknown>): string {
   const { webhookUrl: _w, customer: _c, ...core } = body;
@@ -63,8 +88,18 @@ export async function syncInvoice(deps: Deps, invoiceId: string): Promise<Result
   if (inv.deleted) return { status: "skipped", reason: "Invoice is deleted" };
   if (!inv.sendable) return { status: "skipped", reason: `Invoice status is ${inv.status}` };
   const total = inv.totalCents;
-  if (total <= 0 || inv.balanceCents !== total)
-    return { status: "skipped", reason: "Invoice must be wholly unpaid when first linked" };
+  if (total <= 0) return { status: "skipped", reason: "Invoice total must be positive" };
+  // Payments already recorded by hand (a deposit, a check) ride along on the first push so the link shows the real balance.
+  let priorPayments: AcctPayment[] = [];
+  if (inv.balanceCents !== total) {
+    if (!settings.externalPayments || !acct.listInvoicePayments)
+      return { status: "skipped", reason: "Invoice must be wholly unpaid when first linked" };
+    priorPayments = (await acct.listInvoicePayments(String(invoiceId))).filter((p) => !isOurPosting(p));
+    const paid = priorPayments.reduce((n, p) => n + p.cents, 0);
+    if (paid !== total - inv.balanceCents)
+      return { status: "skipped", reason: "Invoice payments on file do not add up to the balance; link it once they are tidy" };
+    body.payments = priorPayments.map((p) => externalEntry(acct.kind, acct.accountId, p));
+  }
 
   if (settings.notifyMode === "customer" && inv.customerId) {
     const c = await acct.getCustomer(String(inv.customerId));
@@ -86,10 +121,18 @@ export async function syncInvoice(deps: Deps, invoiceId: string): Promise<Result
     fingerprint: print,
     payLink: res.link ?? null,
   });
+  for (const p of priorPayments) {
+    await store.upsertExternal({
+      acctPaymentId: p.id, acctInvoiceId: String(invoiceId), pcInvoiceId: res._id,
+      externalId: externalIdFor(acct.kind, acct.accountId, p.id), cents: p.cents, paidOn: p.date,
+      displayName: displayNameFor(p), state: "pushed", reason: null,
+    });
+  }
   const customer = body.customer as { primaryContact?: { email?: string; mobilePhone?: string } } | undefined;
   await store.log("info", `Linked ${acct.kind === "quickbooks" ? "QuickBooks" : "FreshBooks"} invoice to Pay Center`, {
     invoiceId, pcInvoiceId: res._id,
     customerSent: customer ? { email: !!customer.primaryContact?.email, mobile: !!customer.primaryContact?.mobilePhone } : "no (link only)",
+    priorPayments: priorPayments.length || undefined,
   });
   return { status: "linked", pcInvoiceId: res._id, payLink: res.link ?? null };
 }
@@ -179,7 +222,13 @@ export async function syncPayment(deps: Deps, pcPaymentId: string): Promise<Resu
     return { status: row.state === "posting" ? "in_progress" : "needs_review", reason: row.reason };
   }
 
-  if (!["payment_card", "ach"].includes(p.type)) return hold(deps, p, `Unsupported payment type ${p.type}`);
+  // A payment we mirrored from the accounting system comes back as a Pay Center payment record too; it is already booked there.
+  if (typeof p.externalId === "string" && p.externalId.startsWith(`${acct.kind}:${acct.accountId}:payment:`))
+    return { status: "ignored", reason: "Payment was recorded in the accounting system and mirrored here" };
+  if (!["payment_card", "ach"].includes(p.type)) {
+    if (EXTERNAL_TYPES.has(String(p.type).toLowerCase())) return { status: "ignored", reason: `External ${p.type} payment; nothing to post` };
+    return hold(deps, p, `Unsupported payment type ${p.type}`);
+  }
   const allocs = p.allocations ?? [];
   if (allocs.length !== 1 || allocs[0].refType !== "Invoice")
     return hold(deps, p, "Payment is not allocated to exactly one invoice");
@@ -292,6 +341,108 @@ async function syncRefund(deps: Deps, p: PcPayment, row: LedgerRow | null): Prom
     feeNote: orig.feeTxnId ? "The booked fee was left as is; adjust it by hand if Pay Center refunded the fee too" : undefined,
   });
   return { status: "refund_applied", remainingCents: Math.max(remaining, 0) };
+}
+
+async function holdExternal(deps: Deps, row: ExternalPaymentRow, reason: string, state: "review" | "uncertain" = "review"): Promise<Result> {
+  await deps.store.upsertExternal({ ...row, state, reason });
+  await deps.store.log(state === "review" ? "review" : "error", reason, { acctPaymentId: row.acctPaymentId, pcInvoiceId: row.pcInvoiceId });
+  return { status: state === "review" ? "needs_review" : "uncertain", reason };
+}
+
+/**
+ * Accounting-system payment -> Pay Center invoice. Mirrors a payment the merchant recorded by hand (check, cash, ...)
+ * onto the Pay Center invoice's payments[] so the customer's link shows the real balance. Our own card/ACH postings
+ * are recognised and skipped, so a payment never makes a round trip. Safe to call repeatedly.
+ */
+export async function syncExternalPayment(deps: Deps, acctPaymentId: string, event: "create" | "update" | "delete" = "update"): Promise<Result> {
+  const { store, acct, pc, settings } = deps;
+  if (!settings.externalPayments) return { status: "skipped", reason: "External payment mirroring is off for this merchant" };
+  if (!acct.getPayment) return { status: "skipped", reason: `${acct.kind} cannot report payments` };
+
+  // Loop guard: this is the FreshBooks/QuickBooks record of a Pay Center payment we posted ourselves.
+  if (await store.ledgerByAcctPayment(acctPaymentId)) return { status: "ignored", reason: "Our own posting of a Pay Center payment" };
+  const p = await acct.getPayment(acctPaymentId);
+  if (String(p.id) !== String(acctPaymentId)) throw new Error("Payment ID mismatch");
+  if (isOurPosting(p)) return { status: "ignored", reason: "Our own posting of a Pay Center payment" };
+
+  const existing = await store.getExternal(acctPaymentId);
+  const gone = p.deleted || event === "delete";
+
+  if (!p.invoiceId) {
+    if (existing && existing.state === "pushed") return removeExternal(deps, existing, "Payment was detached from its invoice");
+    return { status: "skipped", reason: "Payment is not applied to an invoice" };
+  }
+  const link = await store.getLinkByAcct(String(p.invoiceId));
+  if (!link) {
+    if (existing && existing.state === "pushed") return removeExternal(deps, existing, "Payment moved to an invoice Pay Center does not have");
+    return { status: "skipped", reason: "Invoice is not on Pay Center" };
+  }
+
+  if (gone) {
+    if (!existing || existing.state === "removed") return { status: "ignored", reason: "Payment was never mirrored" };
+    if (existing.state === "resolved") return { status: "resolved", reason: existing.reason };
+    return removeExternal(deps, existing, "Payment deleted in the accounting system");
+  }
+
+  if (existing?.state === "resolved") return { status: "resolved", reason: existing.reason };
+  if (existing?.pcInvoiceId && existing.pcInvoiceId !== link.pcInvoiceId && existing.state === "pushed") {
+    // Moved between invoices: take it off the old one first.
+    const r = await removeExternal(deps, existing, "Payment moved to another invoice");
+    if (r.status !== "removed") return r;
+  }
+
+  const row: ExternalPaymentRow = {
+    acctPaymentId: p.id, acctInvoiceId: String(p.invoiceId), pcInvoiceId: link.pcInvoiceId,
+    externalId: externalIdFor(acct.kind, acct.accountId, p.id), cents: p.cents, paidOn: p.date,
+    displayName: displayNameFor(p), state: "pushing", reason: null,
+  };
+  if (!Number.isInteger(p.cents) || p.cents <= 0) return holdExternal(deps, row, "Payment amount is not valid");
+  if (existing?.state === "pushed" && existing.cents === p.cents && existing.paidOn === p.date && existing.displayName === row.displayName)
+    return { status: "already_pushed" };
+
+  // Never push more than the invoice can take: Pay Center's own card/ACH payments plus everything mirrored so far.
+  const posted = await store.countLedgerForInvoice(link.pcInvoiceId);
+  const others = (await store.listExternalForInvoice(link.pcInvoiceId)).filter((r) => r.acctPaymentId !== p.id && r.state === "pushed");
+  const mirrored = others.reduce((n, r) => n + r.cents, 0);
+  if (posted === 0 && mirrored + p.cents > link.totalCents)
+    return holdExternal(deps, row, "Payments recorded exceed the invoice total; check the invoice before Pay Center is updated");
+
+  await store.upsertExternal(row);
+  try {
+    await pc.addUpdateInvoice({ externalId: `${acct.kind}:${acct.accountId}:${link.acctInvoiceId}`, payments: [externalEntry(acct.kind, acct.accountId, p)] });
+  } catch (err) {
+    const definite = err instanceof ProviderError && err.definite;
+    return holdExternal(deps, row, definite ? `Pay Center rejected the payment (${(err as Error).message})` : "Pay Center write outcome unknown; check the invoice on Pay Center", definite ? "review" : "uncertain");
+  }
+  await store.updateExternal(p.id, { state: "pushed", reason: null });
+  await store.log("info", `${existing ? "Updated" : "Mirrored"} an accounting-system payment on the Pay Center invoice`, {
+    acctPaymentId: p.id, pcInvoiceId: link.pcInvoiceId, cents: p.cents, displayName: row.displayName,
+  });
+  return { status: existing ? "updated" : "pushed", pcInvoiceId: link.pcInvoiceId, cents: p.cents };
+}
+
+/** Takes one mirrored payment off its Pay Center invoice. Reads the invoice first so nothing else on it is lost. */
+async function removeExternal(deps: Deps, row: ExternalPaymentRow, why: string): Promise<Result> {
+  const { store, pc, acct } = deps;
+  let current: PcInvoicePayment[];
+  try {
+    current = (await pc.getInvoice(row.pcInvoiceId)).payments ?? [];
+  } catch (err) {
+    return holdExternal(deps, row, `${why}, but the Pay Center invoice could not be read to remove it (${(err as Error).message})`);
+  }
+  const keep = current.filter((e) => e.externalId !== row.externalId);
+  if (keep.length === current.length && current.length > 0)
+    return holdExternal(deps, row, `${why}, but Pay Center does not list it on the invoice; check the invoice by hand`);
+  // Sending the full remaining list is the documented way to drop one entry; sending [] would clear them all.
+  try {
+    await pc.addUpdateInvoice({ externalId: `${acct.kind}:${acct.accountId}:${row.acctInvoiceId}`, payments: keep });
+  } catch (err) {
+    const definite = err instanceof ProviderError && err.definite;
+    return holdExternal(deps, row, definite ? `${why}, but Pay Center refused the update (${(err as Error).message})` : `${why}; Pay Center write outcome unknown`, definite ? "review" : "uncertain");
+  }
+  await store.upsertExternal({ ...row, state: "removed", reason: why });
+  await store.log("info", "Removed a mirrored payment from the Pay Center invoice", { acctPaymentId: row.acctPaymentId, pcInvoiceId: row.pcInvoiceId, why });
+  return { status: "removed", reason: why };
 }
 
 /** Catches anything a webhook missed. Walks Pay Center payments changed since the last run. */

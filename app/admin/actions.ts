@@ -56,6 +56,7 @@ export async function addMerchant(form: FormData) {
     qbEnv,
     qbTrigger: pick(str(form, "qbTrigger"), ["open", "sent"] as const, "open"),
     bookFees: str(form, "bookFees") === "yes",
+    externalPayments: str(form, "externalPayments") === "yes",
     pcBaseUrl: create ? ag!.baseUrl : str(form, "pcBaseUrl") || "https://api.paycenter.app",
     pcSiteId: create ? "pending" : pcSiteId,
     pcAccessToken: create ? null : str(form, "pcAccessToken") || null,
@@ -101,6 +102,7 @@ export async function saveMerchant(form: FormData) {
     ...(form.has("qbTrigger") ? {
       qbTrigger: pick(str(form, "qbTrigger"), ["open", "sent"] as const, "open"),
       bookFees: str(form, "bookFees") === "yes",
+    externalPayments: str(form, "externalPayments") === "yes",
       qbDepositAccountId: str(form, "qbDepositAccountId") || null,
       qbFeeItemId: str(form, "qbFeeItemId") || null,
     } : {}),
@@ -161,6 +163,17 @@ export async function recheckPayments(form: FormData) {
     if ((err as any)?.digest?.startsWith?.("NEXT_REDIRECT")) throw err;
     back(id, `Re-check failed: ${String(err)}`, true);
   }
+}
+
+export async function resolveExternal(form: FormData) {
+  await guard();
+  const id = str(form, "merchant"), acctPaymentId = str(form, "acctPaymentId");
+  const m = await getMerchant(id);
+  if (!m) redirect("/admin");
+  const note = str(form, "note") || "Resolved by hand";
+  await storeFor(m).updateExternal(acctPaymentId, { state: "resolved", reason: note });
+  await storeFor(m).log("info", "Mirrored payment marked resolved", { acctPaymentId, note });
+  back(id, "Marked resolved.");
 }
 
 export async function resolveItem(form: FormData) {

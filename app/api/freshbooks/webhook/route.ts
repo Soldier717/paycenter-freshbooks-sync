@@ -1,7 +1,7 @@
 import { depsFor, MerchantNotReady, oauthApp, storeFor } from "@/lib/deps";
 import { confirmCallback, safeEqual, webhookSignature } from "@/lib/freshbooks";
 import { merchantByAcctAccount, merchantByCallbackId } from "@/lib/merchants";
-import { syncInvoice } from "@/lib/sync";
+import { syncExternalPayment, syncInvoice } from "@/lib/sync";
 
 export const dynamic = "force-dynamic";
 
@@ -30,10 +30,15 @@ export async function POST(req: Request) {
 
   // A failure returns 500 so FreshBooks retries. Every step is safe to repeat.
   try {
+    const event = get("name");
+    if (event.startsWith("payment.")) {
+      const kind = event.slice("payment.".length) as "create" | "update" | "delete";
+      return Response.json(await syncExternalPayment(depsFor(m), get("object_id"), kind));
+    }
     return Response.json(await syncInvoice(depsFor(m), get("object_id")));
   } catch (err) {
     if (err instanceof MerchantNotReady) return Response.json({ status: "ignored", reason: err.message });
-    await s.log("error", "Could not process FreshBooks invoice event", { fbInvoiceId: get("object_id"), event: get("name"), error: String(err) });
+    await s.log("error", "Could not process FreshBooks event", { objectId: get("object_id"), event: get("name"), error: String(err) });
     throw err;
   }
 }

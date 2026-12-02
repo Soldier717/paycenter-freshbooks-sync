@@ -30,6 +30,7 @@ export function settingsFor(m: Merchant): SyncSettings {
     recordOn: m.recordOn,
     reversals: m.reversals,
     bookFees: m.bookFees,
+    externalPayments: m.externalPayments,
     webhookUrl: `${appUrl()}/api/paycenter/webhook/${m.pcWebhookSecret}`,
   };
 }

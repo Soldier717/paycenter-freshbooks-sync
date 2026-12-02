@@ -29,6 +29,7 @@ function toMerchant(r: any): Merchant {
     pcWebhookSecret: r.pc_webhook_secret,
     notifyMode: r.notify_mode, recordOn: r.record_on, reversals: r.reversals,
     bookFees: !!r.book_fees,
+    externalPayments: !!r.external_payments,
     qbTrigger: r.qb_trigger === "sent" ? "sent" : "open",
     qbEnv: r.qb_env === "sandbox" ? "sandbox" : "production",
     qbDepositAccountId: r.qb_deposit_account_id ?? null,
@@ -49,6 +50,7 @@ export interface MerchantInput {
   recordOn: "settled" | "captured";
   reversals: "review" | "auto";
   bookFees?: boolean;
+  externalPayments?: boolean;
   qbTrigger?: Merchant["qbTrigger"];
   qbEnv?: Merchant["qbEnv"];
   qbDepositAccountId?: string | null;
@@ -128,6 +130,7 @@ export async function createMerchant(input: MerchantInput): Promise<Merchant> {
     pc_webhook_secret: randomSecret(),
     notify_mode: input.notifyMode, record_on: input.recordOn, reversals: input.reversals,
     book_fees: input.bookFees ?? false,
+    external_payments: input.externalPayments ?? false,
     qb_trigger: input.qbTrigger ?? "open",
     qb_env: input.qbEnv ?? "production",
     qb_deposit_account_id: input.qbDepositAccountId ?? null,
@@ -149,6 +152,7 @@ export async function updateMerchant(id: string, patch: Partial<MerchantInput>):
   if (patch.recordOn !== undefined) row.record_on = patch.recordOn;
   if (patch.reversals !== undefined) row.reversals = patch.reversals;
   if (patch.bookFees !== undefined) row.book_fees = patch.bookFees;
+  if (patch.externalPayments !== undefined) row.external_payments = patch.externalPayments;
   if (patch.qbTrigger !== undefined) row.qb_trigger = patch.qbTrigger;
   if (patch.qbEnv !== undefined) row.qb_env = patch.qbEnv;
   if (patch.qbDepositAccountId !== undefined) row.qb_deposit_account_id = patch.qbDepositAccountId || null;

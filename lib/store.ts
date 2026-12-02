@@ -1,6 +1,6 @@
 import { open, seal } from "./crypto";
 import { db } from "./merchants";
-import { InvoiceLink, LedgerRow, OAuthTokens, Store } from "./types";
+import { ExternalPaymentRow, InvoiceLink, LedgerRow, OAuthTokens, Store } from "./types";
 
 // Column names predate QuickBooks support: fb_invoice_id / fb_payment_id hold the id from whichever accounting system the merchant uses.
 const toLink = (r: any): InvoiceLink => ({
@@ -18,6 +18,14 @@ const linkCols: Record<string, string> = {
 const rowCols: Record<string, string> = {
   pcPaymentId: "pc_payment_id", pcInvoiceId: "pc_invoice_id", kind: "kind", state: "state",
   acctPaymentId: "fb_payment_id", cents: "cents", feeCents: "fee_cents", feeTxnId: "fee_txn_id", reason: "reason",
+};
+const toExt = (r: any): ExternalPaymentRow => ({
+  acctPaymentId: String(r.acct_payment_id), acctInvoiceId: String(r.acct_invoice_id), pcInvoiceId: r.pc_invoice_id,
+  externalId: r.external_id, cents: Number(r.cents), paidOn: r.paid_on, displayName: r.display_name ?? "", state: r.state, reason: r.reason,
+});
+const extCols: Record<string, string> = {
+  acctPaymentId: "acct_payment_id", acctInvoiceId: "acct_invoice_id", pcInvoiceId: "pc_invoice_id", externalId: "external_id",
+  cents: "cents", paidOn: "paid_on", displayName: "display_name", state: "state", reason: "reason",
 };
 const rename = (o: Record<string, unknown>, map: Record<string, string>) =>
   Object.fromEntries(Object.entries(o).map(([k, v]) => [map[k], v]));
@@ -102,6 +110,28 @@ export function merchantStore(merchantId: string): Store {
     async resolveLedger(id, note) {
       ok(await db().from("payment_ledger").update({ state: "resolved", resolved_note: note, updated_at: now() }).eq("merchant_id", m).eq("pc_payment_id", id));
     },
+    async ledgerByAcctPayment(acctPaymentId) {
+      const r = ok(await db().from("payment_ledger").select("*").eq("merchant_id", m).eq("fb_payment_id", acctPaymentId).limit(1).maybeSingle());
+      return r ? toRow(r) : null;
+    },
+    async getExternal(id) {
+      const r = ok(await db().from("external_payments").select("*").eq("merchant_id", m).eq("acct_payment_id", id).maybeSingle());
+      return r ? toExt(r) : null;
+    },
+    async upsertExternal(row) {
+      ok(await db().from("external_payments").upsert({ merchant_id: m, ...rename({ ...row }, extCols), updated_at: now() }));
+    },
+    async updateExternal(id, patch) {
+      ok(await db().from("external_payments").update({ ...rename({ ...patch }, extCols), updated_at: now() }).eq("merchant_id", m).eq("acct_payment_id", id));
+    },
+    async listExternalForInvoice(pcInvoiceId) {
+      const r = ok(await db().from("external_payments").select("*").eq("merchant_id", m).eq("pc_invoice_id", pcInvoiceId).order("paid_on"));
+      return (r ?? []).map(toExt);
+    },
+    async listExternalAttention() {
+      const r = ok(await db().from("external_payments").select("*").eq("merchant_id", m).in("state", ["review", "uncertain", "pushing"]).order("updated_at", { ascending: false }));
+      return (r ?? []).map(toExt);
+    },
     async saveCallback(callbackId, event) {
       ok(await db().from("fb_callbacks").upsert({ merchant_id: m, callback_id: callbackId, event, verified: false, verifier: null }));
     },
@@ -109,6 +139,10 @@ export function merchantStore(merchantId: string): Store {
       const res = await db().from("fb_callbacks").select("callback_id", { count: "exact", head: true }).eq("merchant_id", m);
       if (res.error) throw new Error(`Database error: ${res.error.message}`);
       return res.count ?? 0;
+    },
+    async callbackEvents() {
+      const r: any[] = ok(await db().from("fb_callbacks").select("event").eq("merchant_id", m)) ?? [];
+      return [...new Set(r.map((x) => String(x.event)))];
     },
     async setVerifier(callbackId, verifier) {
       const r = ok(await db().from("fb_callbacks").update({ verifier, verified: true }).eq("merchant_id", m).eq("callback_id", callbackId).eq("verified", false).select("callback_id"));
