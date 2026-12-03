@@ -20,7 +20,10 @@ export function payCenter(baseUrl: string, siteId: string, token: string): PayCe
     const text = await res.text();
     let json: any = null;
     try { json = text ? JSON.parse(text) : null; } catch { /* handled below */ }
-    if (!res.ok) throw new ProviderError(`Pay Center HTTP ${res.status}`, res.status >= 400 && res.status < 500, res.status);
+    if (!res.ok) {
+      const why = (json && (json.message || (Array.isArray(json.errors) ? json.errors.join("; ") : json.error))) || text.slice(0, 300);
+      throw new ProviderError(`Pay Center HTTP ${res.status}${why ? `: ${why}` : ""}`, res.status >= 400 && res.status < 500, res.status);
+    }
     if (!json) throw new ProviderError("Pay Center returned an unreadable response", false);
     if (json.success === false) throw new ProviderError(`Pay Center rejected the request: ${(json.errors ?? []).join("; ")}`, true);
     return json as T;

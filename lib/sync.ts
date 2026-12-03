@@ -409,7 +409,9 @@ export async function syncExternalPayment(deps: Deps, acctPaymentId: string, eve
 
   await store.upsertExternal(row);
   try {
-    await pc.addUpdateInvoice({ externalId: `${acct.kind}:${acct.accountId}:${link.acctInvoiceId}`, payments: [externalEntry(acct.kind, acct.accountId, p)] });
+    // Add/Update validates the whole invoice every time, so the payment rides on the current invoice body.
+    const inv = await acct.getInvoice(link.acctInvoiceId);
+    await pc.addUpdateInvoice({ ...invoiceBody(inv, acct.kind, acct.accountId), payments: [externalEntry(acct.kind, acct.accountId, p)] });
   } catch (err) {
     const definite = err instanceof ProviderError && err.definite;
     return holdExternal(deps, row, definite ? `Pay Center rejected the payment (${(err as Error).message})` : "Pay Center write outcome unknown; check the invoice on Pay Center", definite ? "review" : "uncertain");
@@ -466,7 +468,8 @@ async function removeExternal(deps: Deps, row: ExternalPaymentRow, why: string):
     return holdExternal(deps, row, `${why}, but Pay Center does not list it on the invoice; check the invoice by hand`);
   // Sending the full remaining list is the documented way to drop one entry; sending [] would clear them all.
   try {
-    await pc.addUpdateInvoice({ externalId: `${acct.kind}:${acct.accountId}:${row.acctInvoiceId}`, payments: keep });
+    const inv = await acct.getInvoice(row.acctInvoiceId);
+    await pc.addUpdateInvoice({ ...invoiceBody(inv, acct.kind, acct.accountId), payments: keep });
   } catch (err) {
     const definite = err instanceof ProviderError && err.definite;
     return holdExternal(deps, row, definite ? `${why}, but Pay Center refused the update (${(err as Error).message})` : `${why}; Pay Center write outcome unknown`, definite ? "review" : "uncertain");

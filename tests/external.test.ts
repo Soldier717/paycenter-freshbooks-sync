@@ -13,8 +13,7 @@ describe("accounting payment -> Pay Center invoice", () => {
     const r = await syncExternalPayment(w.deps, "c1", "create");
     expect(r).toMatchObject({ status: "pushed", pcInvoiceId: "pc7", cents: 4000 });
     const push = w.pcInvoices.at(-1)!;
-    expect(push).toMatchObject({ externalId: "freshbooks:acct:7" });
-    expect(push).not.toHaveProperty("totals"); // a payment push never rewrites the invoice
+    expect(push).toMatchObject({ externalId: "freshbooks:acct:7", totals: { total: 10000 } }); // full invoice body, Pay Center validates it
     expect(push.payments).toEqual([{ externalId: "freshbooks:acct:payment:c1", amount: 4000, paidOn: "2026-11-28T12:00:00Z", displayName: "Check #4521" }]);
     expect(w.external.get("c1")).toMatchObject({ state: "pushed", pcInvoiceId: "pc7" });
     expect(await syncExternalPayment(w.deps, "c1")).toMatchObject({ status: "already_pushed" });
