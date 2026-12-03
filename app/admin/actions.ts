@@ -99,10 +99,10 @@ export async function saveMerchant(form: FormData) {
     recordOn: pick(str(form, "recordOn"), ["settled", "captured"] as const, "settled"),
     reversals: pick(str(form, "reversals"), ["review", "auto"] as const, "review"),
     status: pick(str(form, "status"), ["setup", "active", "paused"] as const, "setup"),
+    externalPayments: str(form, "externalPayments") === "yes",
     ...(form.has("qbTrigger") ? {
       qbTrigger: pick(str(form, "qbTrigger"), ["open", "sent"] as const, "open"),
       bookFees: str(form, "bookFees") === "yes",
-    externalPayments: str(form, "externalPayments") === "yes",
       qbDepositAccountId: str(form, "qbDepositAccountId") || null,
       qbFeeItemId: str(form, "qbFeeItemId") || null,
     } : {}),
