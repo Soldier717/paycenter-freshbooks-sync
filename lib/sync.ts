@@ -27,11 +27,16 @@ function displayNameFor(p: AcctPayment): string {
 }
 
 function externalEntry(kind: string, accountId: string, p: AcctPayment): PcInvoicePayment {
+  const externalId = externalIdFor(kind, accountId, p.id);
   return {
-    externalId: externalIdFor(kind, accountId, p.id),
+    externalId,
     amount: p.cents,
     paidOn: `${p.date}T12:00:00Z`,
     displayName: displayNameFor(p),
+    // Pay Center validates a gateway transaction id on every payment entry (undocumented). A check has none,
+    // so our own reference stands in; it is unique per accounting payment.
+    gatewayTransactionId: externalId,
+    paymentGatewayTransaction: { id: externalId },
   };
 }
 

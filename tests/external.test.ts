@@ -14,7 +14,7 @@ describe("accounting payment -> Pay Center invoice", () => {
     expect(r).toMatchObject({ status: "pushed", pcInvoiceId: "pc7", cents: 4000 });
     const push = w.pcInvoices.at(-1)!;
     expect(push).toMatchObject({ externalId: "freshbooks:acct:7", totals: { total: 10000 } }); // full invoice body, Pay Center validates it
-    expect(push.payments).toEqual([{ externalId: "freshbooks:acct:payment:c1", amount: 4000, paidOn: "2026-11-28T12:00:00Z", displayName: "Check #4521" }]);
+    expect(push.payments).toEqual([{ externalId: "freshbooks:acct:payment:c1", amount: 4000, paidOn: "2026-11-28T12:00:00Z", displayName: "Check #4521", gatewayTransactionId: "freshbooks:acct:payment:c1", paymentGatewayTransaction: { id: "freshbooks:acct:payment:c1" } }]);
     expect(w.external.get("c1")).toMatchObject({ state: "pushed", pcInvoiceId: "pc7" });
     expect(await syncExternalPayment(w.deps, "c1")).toMatchObject({ status: "already_pushed" });
   });
@@ -130,7 +130,7 @@ describe("accounting payment -> Pay Center invoice", () => {
     w.recordByHand("c0", 2500, { type: "Check", note: "Deposit check" });
     const r = await syncInvoice(w.deps, "7");
     expect(r.status).toBe("linked");
-    expect(w.pcInvoices[0].payments).toEqual([{ externalId: "freshbooks:acct:payment:c0", amount: 2500, paidOn: "2026-11-28T12:00:00Z", displayName: "Check — Deposit check" }]);
+    expect(w.pcInvoices[0].payments).toMatchObject([{ externalId: "freshbooks:acct:payment:c0", amount: 2500, paidOn: "2026-11-28T12:00:00Z", displayName: "Check — Deposit check" }]);
     expect(w.external.get("c0")).toMatchObject({ state: "pushed", pcInvoiceId: "pc7" });
     // And still refuses when mirroring is off.
     const off = world();
