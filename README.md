@@ -36,9 +36,30 @@ returns and refunds are still to be exercised live on either system.
 | Fee write fails after the payment posted | Payment stays posted; the item is held with the fee amount so a person adds it. |
 | Invoice edited before any payment | Pay Center invoice is updated. |
 | Invoice edited or deleted after a payment | Held for review. |
-| Draft, partly paid or non-USD invoice | Skipped. |
+| Draft, partly paid or non-USD invoice | Skipped. (Partly paid invoices link when hand-recorded payments are mirrored; see below.) |
 
 Held items are listed on each merchant's admin page.
+
+### Payments recorded by hand (checks, cash)
+
+Off by default; a per-merchant setting. When on, a payment the merchant records in the accounting system
+(a check, a deposit, cash) is mirrored onto the Pay Center invoice's `payments[]` with our own `externalId`
+(`freshbooks:<account>:payment:<id>`), so the customer's payment link shows the real balance and a fully paid
+invoice stops taking payments. Rules:
+
+| Situation | What happens |
+| --- | --- |
+| Check recorded in FreshBooks | Pushed to the Pay Center invoice as a payment line ("Check #4521", amount, date). No processing transaction, no fee. |
+| Amount or date edited | Same `externalId`, so Pay Center updates it in place. |
+| Payment deleted or moved | Pay Center invoice is read, the entry dropped, and the rest of the list resent. Nothing else on the invoice is touched; `payments: []` is never sent. |
+| The accounting record of a card/ACH payment we posted | Recognised by the ledger and by its note, and skipped. A payment never makes a round trip. |
+| Pay Center's own record of a mirrored payment | Ignored by the payment sync; it is already booked. |
+| Payments on file exceed the invoice total | Held for a person before anything is sent. |
+| Pay Center cannot be read before a removal, or a write times out | Held (`review` / `uncertain`). Never retried on its own. |
+| Invoice already partly paid when first linked | Linked, with the existing payments carried along, so the link opens at the right balance. |
+
+Registering webhooks adds FreshBooks' `payment.create/update/delete` events; existing merchants pick them up
+with one click of **Register webhooks** (only missing events are registered).
 
 By default Pay Center texts or emails the customer the payment request. The alternative keeps the
 pay link private, for merchants who put it on their own invoice.

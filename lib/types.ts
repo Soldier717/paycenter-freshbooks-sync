@@ -29,6 +29,8 @@ export interface Merchant {
   qbDepositAccountId: string | null;
   /** QuickBooks service item whose income account receives the fees. Required when bookFees is on. */
   qbFeeItemId: string | null;
+  /** Mirror payments recorded by hand in the accounting system (checks, cash) onto the Pay Center invoice. */
+  externalPayments: boolean;
   connectToken: string | null;
   connectExpiresAt: number | null;
   createdAt: string;
@@ -66,6 +68,22 @@ export interface LedgerRow {
   reason: string | null;
 }
 
+/** A payment the merchant recorded in the accounting system (check, cash, ...) that we mirror onto the Pay Center invoice. */
+export type ExternalState = "pushing" | "pushed" | "removed" | "review" | "uncertain" | "resolved";
+export interface ExternalPaymentRow {
+  acctPaymentId: string;
+  acctInvoiceId: string;
+  pcInvoiceId: string;
+  /** Our id for the payment on Pay Center: `<kind>:<account>:payment:<id>`. */
+  externalId: string;
+  cents: number;
+  /** YYYY-MM-DD */
+  paidOn: string;
+  displayName: string;
+  state: ExternalState;
+  reason: string | null;
+}
+
 export interface OAuthTokens {
   accessToken: string;
   refreshToken: string;
@@ -94,9 +112,19 @@ export interface Store {
   countLedgerForInvoice(pcInvoiceId: string): Promise<number>;
   listAttention(): Promise<LedgerRow[]>;
   resolveLedger(pcPaymentId: string, note: string): Promise<void>;
+  /** The ledger row whose accounting-system payment this is, if we created it. */
+  ledgerByAcctPayment(acctPaymentId: string): Promise<LedgerRow | null>;
+
+  getExternal(acctPaymentId: string): Promise<ExternalPaymentRow | null>;
+  upsertExternal(row: ExternalPaymentRow): Promise<void>;
+  updateExternal(acctPaymentId: string, patch: Partial<ExternalPaymentRow>): Promise<void>;
+  listExternalForInvoice(pcInvoiceId: string): Promise<ExternalPaymentRow[]>;
+  listExternalAttention(): Promise<ExternalPaymentRow[]>;
 
   saveCallback(callbackId: string, event: string): Promise<void>;
   countCallbacks(): Promise<number>;
+  /** Events that already have a callback registered (verified or not). */
+  callbackEvents(): Promise<string[]>;
   /** Stores the verifier only for a callback we registered and have not verified yet. */
   setVerifier(callbackId: string, verifier: string): Promise<boolean>;
   verifiersFor(event: string): Promise<string[]>;
@@ -120,6 +148,19 @@ export interface AcctInvoice {
   sendable: boolean;
   /** The system's own status word, for skip messages. */
   status: string;
+}
+
+/** A payment as the accounting system holds it, whoever recorded it. */
+export interface AcctPayment {
+  id: string;
+  invoiceId: string | null;
+  cents: number;
+  /** YYYY-MM-DD */
+  date: string;
+  /** The system's own method word: Check, Cash, Credit Card, Bank Transfer, Other, ... */
+  type: string;
+  note: string;
+  deleted: boolean;
 }
 
 export interface AcctCustomer { firstName?: string; lastName?: string; email?: string; mobilePhone?: string }
@@ -153,6 +194,10 @@ export interface AccountingApi {
   /** Books the customer fee to the merchant's fee income account. Absent when the system or merchant has no fee setup. */
   createFee?: (input: AcctFeeInput) => Promise<{ id: string }>;
   deleteFee?: (id: string) => Promise<void>;
+  /** Read one payment, deleted ones included. Absent when the system cannot report payments. */
+  getPayment?: (id: string) => Promise<AcctPayment>;
+  /** Live (not deleted) payments on an invoice. */
+  listInvoicePayments?: (invoiceId: string) => Promise<AcctPayment[]>;
 }
 
 export interface PcAllocation { refType: string; ref: string; amount: number }
@@ -175,9 +220,22 @@ export interface PcPayment {
   [k: string]: unknown;
 }
 
+/** A payment entry on a Pay Center invoice (the `payments[]` array of Add/Update Invoice). */
+export interface PcInvoicePayment {
+  _id?: string;
+  externalId?: string;
+  displayName?: string;
+  amount: number;
+  paidOn?: string;
+  gatewayTransactionId?: string;
+  [k: string]: unknown;
+}
+export interface PcInvoice { _id: string; externalId?: string; payments?: PcInvoicePayment[]; [k: string]: unknown }
+
 export interface PayCenterApi {
   siteId: string;
   addUpdateInvoice(body: Record<string, unknown>): Promise<{ _id?: string; link?: string }>;
+  getInvoice(id: string): Promise<PcInvoice>;
   getPayment(id: string): Promise<PcPayment>;
   listPayments(updatedAfter: string | null): Promise<{ records: PcPayment[]; nextUpdatedAfter?: string; recordsReturned?: number; limit?: number }>;
 }
@@ -190,6 +248,8 @@ export interface SyncSettings {
   reversals: "review" | "auto";
   /** Book the customer fee separately (needs a provider that offers createFee). */
   bookFees: boolean;
+  /** Mirror hand-recorded accounting payments onto the Pay Center invoice. */
+  externalPayments: boolean;
   webhookUrl: string | null;
 }
 

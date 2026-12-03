@@ -1,4 +1,4 @@
-import { PayCenterApi, PcPayment, ProviderError } from "./types";
+import { PayCenterApi, PcInvoice, PcPayment, ProviderError } from "./types";
 
 export function payCenter(baseUrl: string, siteId: string, token: string): PayCenterApi {
   const root = `${baseUrl.replace(/\/+$/, "")}/api/v4/site/${encodeURIComponent(siteId)}`;
@@ -29,6 +29,7 @@ export function payCenter(baseUrl: string, siteId: string, token: string): PayCe
   return {
     siteId,
     addUpdateInvoice: (body) => call("POST", "/invoice/addUpdate", body),
+    getInvoice: (id) => call<PcInvoice>("GET", `/invoice/${encodeURIComponent(id)}`),
     getPayment: (id) => call<PcPayment>("GET", `/payment/${encodeURIComponent(id)}`),
     listPayments: (after) => call("GET", `/payments${after ? `?updated_after=${encodeURIComponent(after)}` : ""}`),
   };

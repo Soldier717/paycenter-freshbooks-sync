@@ -11,9 +11,11 @@ export async function registerWebhooks(m: Merchant): Promise<Record<string, stri
   if (!m.acctAccountId) throw new Error("FreshBooks is not connected yet");
   const s = storeFor(m);
   const uri = `${appUrl()}/api/freshbooks/webhook`;
+  const have = new Set(await s.callbackEvents());
   const out: Record<string, string> = {};
-  for (const event of WEBHOOK_EVENTS) out[event] = await registerCallback(s, oauthApp(), m.acctAccountId, event, uri);
-  await s.log("info", "Registered FreshBooks webhooks", out);
+  // Only what is missing: re-registering an event would make FreshBooks deliver it twice.
+  for (const event of WEBHOOK_EVENTS) if (!have.has(event)) out[event] = await registerCallback(s, oauthApp(), m.acctAccountId, event, uri);
+  await s.log("info", Object.keys(out).length ? "Registered FreshBooks webhooks" : "FreshBooks webhooks already registered", out);
   return out;
 }
 

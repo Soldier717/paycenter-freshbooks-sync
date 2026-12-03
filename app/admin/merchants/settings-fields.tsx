@@ -54,6 +54,11 @@ export function QuickBooksFields({ m, accounts, items, connected }: {
         ) : <input disabled placeholder="Connect QuickBooks first" />}
       </div>
       <div>
+        <label htmlFor="externalPayments">Payments recorded by hand (checks, cash)</label>
+        <select id="externalPayments" name="externalPayments" defaultValue={m?.externalPayments ? "yes" : "no"}>
+          <option value="no">Stay in the accounting system only</option>
+          <option value="yes">Mirror onto the Pay Center invoice so the link shows the real balance</option>
+        </select>
         <label htmlFor="bookFees">Customer card/ACH fee</label>
         <select id="bookFees" name="bookFees" defaultValue={m?.bookFees ? "yes" : "no"}>
           <option value="no">Do not book (bookkeeper records it from the processor statement)</option>

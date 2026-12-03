@@ -4,7 +4,8 @@ import { pcTokenFor, quickBooksClientFor, storeFor, systemName } from "@/lib/dep
 import { db, getMerchant } from "@/lib/merchants";
 import { connectUrl } from "@/lib/onboarding";
 import { depositAccounts, incomeAccounts, QbAccount, QbItem, serviceItems } from "@/lib/quickbooks";
-import { createFeeItem, makeConnectLink, pushInvoice, recheckPayments, registerMerchantWebhooks, resolveItem, saveMerchant } from "../../actions";
+import { createFeeItem, makeConnectLink, pushInvoice, recheckPayments, registerMerchantWebhooks, resolveExternal, resolveItem, saveMerchant } from "../../actions";
+import { WEBHOOK_EVENTS } from "@/lib/freshbooks";
 import { QuickBooksFields, SettingsFields } from "../settings-fields";
 
 export const dynamic = "force-dynamic";
@@ -21,14 +22,16 @@ export default async function MerchantPage({ params, searchParams }: { params: P
   const s = storeFor(m);
   const sys = systemName(m);
   const qb = m.accounting === "quickbooks";
-  const [tokens, callbacks, held, invoices, log] = await Promise.all([
+  const [tokens, callbacks, held, heldExternal, invoices, log] = await Promise.all([
     s.getTokens(),
     s.countCallbacks(),
     s.listAttention(),
+    s.listExternalAttention(),
     db().from("invoice_map").select("*").eq("merchant_id", m.id).order("updated_at", { ascending: false }).limit(25).then((r) => r.data ?? []),
     s.recentLog(30) as Promise<any[]>,
   ]);
-  const verified = qb ? 4 : (await db().from("fb_callbacks").select("callback_id", { count: "exact", head: true }).eq("merchant_id", m.id).eq("verified", true)).count ?? 0;
+  const wanted = WEBHOOK_EVENTS.length;
+  const verified = qb ? wanted : (await db().from("fb_callbacks").select("callback_id", { count: "exact", head: true }).eq("merchant_id", m.id).eq("verified", true)).count ?? 0;
   const tokenSource = m.pcAccessToken ? "site" : pcTokenFor(m) ? "agency" : null;
   // QuickBooks setup lists, read live from the connected company. A failure here must not hide the page.
   let qbAccounts: QbAccount[] = [], qbIncome: QbAccount[] = [], qbItems: QbItem[] = [], qbError: string | null = null;
@@ -41,7 +44,7 @@ export default async function MerchantPage({ params, searchParams }: { params: P
     }
   }
   const feeReady = !m.bookFees || !!m.qbFeeItemId;
-  const ready = !!tokenSource && !!tokens && verified >= 4 && (!qb || feeReady);
+  const ready = !!tokenSource && !!tokens && verified >= wanted && (!qb || feeReady);
   const connectLink = m.connectToken && m.connectExpiresAt && m.connectExpiresAt > Date.now() ? connectUrl(m.connectToken) : null;
 
   return (
@@ -66,7 +69,7 @@ export default async function MerchantPage({ params, searchParams }: { params: P
               <li><span className={`dot ${feeReady ? "ok" : "warn"}`} /><span>{m.bookFees ? (m.qbFeeItemId ? "Customer fees booked to the fee item's income account" : "Fee booking is on but no fee item is chosen — create or pick one below") : "Customer fees not booked (bookkeeper records them from the processor statement)"}</span></li>
             </>
           ) : (
-            <li><span className={`dot ${verified >= 4 ? "ok" : callbacks > 0 ? "warn" : ""}`} /><span>Invoice webhooks: {verified} of 4 verified{callbacks > verified ? ` (${callbacks - verified} waiting on FreshBooks)` : ""}</span></li>
+            <li><span className={`dot ${verified >= wanted ? "ok" : callbacks > 0 ? "warn" : ""}`} /><span>Invoice and payment webhooks: {verified} of {wanted} verified{callbacks > verified ? ` (${callbacks - verified} waiting on FreshBooks)` : verified > 0 && verified < wanted ? " — click Register webhooks to add the missing ones" : ""}</span></li>
           )}
           <li><span className={`dot ${m.status === "active" ? "ok" : "warn"}`} /><span>{m.status === "active" ? "Live — invoices sync automatically" : ready ? "Ready to go live — set Status to Live in Settings" : `Status: ${m.status === "paused" ? "paused" : "in setup"} (invoices are ignored)`}</span></li>
         </ul>
@@ -95,9 +98,31 @@ export default async function MerchantPage({ params, searchParams }: { params: P
         </p>
       </div>
 
-      {held.length > 0 && (
+      {(held.length > 0 || heldExternal.length > 0) && (
         <div className="card">
-          <h2 style={{ marginTop: 0, color: "var(--bad)" }}>Needs a person ({held.length})</h2>
+          <h2 style={{ marginTop: 0, color: "var(--bad)" }}>Needs a person ({held.length + heldExternal.length})</h2>
+          {heldExternal.length > 0 && (
+            <table style={{ marginBottom: held.length ? 18 : 0 }}>
+              <thead><tr><th>{sys} payment</th><th>State</th><th>Why</th><th>Resolve</th></tr></thead>
+              <tbody>
+                {heldExternal.map((h) => (
+                  <tr key={h.acctPaymentId}>
+                    <td className="mono">{h.acctPaymentId}<div className="muted">{h.displayName || "payment"} · {money(h.cents)} · {h.paidOn}</div></td>
+                    <td><span className="pill bad">{h.state}</span></td>
+                    <td>{h.reason}</td>
+                    <td>
+                      <form action={resolveExternal} className="row">
+                        <input type="hidden" name="merchant" value={m.id} /><input type="hidden" name="acctPaymentId" value={h.acctPaymentId} />
+                        <input name="note" placeholder="What was done on Pay Center" style={{ maxWidth: 240 }} />
+                        <button className="btn" type="submit">Mark resolved</button>
+                      </form>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {held.length > 0 && (
           <table>
             <thead><tr><th>Pay Center payment</th><th>State</th><th>Why</th><th>Resolve</th></tr></thead>
             <tbody>
@@ -117,6 +142,7 @@ export default async function MerchantPage({ params, searchParams }: { params: P
               ))}
             </tbody>
           </table>
+          )}
         </div>
       )}
 

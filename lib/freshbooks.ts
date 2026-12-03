@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { toCents, toDecimal } from "./money";
-import { AccountingApi, AcctInvoice, OAuthTokens, ProviderError, Store } from "./types";
+import { AccountingApi, AcctInvoice, AcctPayment, OAuthTokens, ProviderError, Store } from "./types";
 
 /** FreshBooks' own invoice shape (the fields this service reads). */
 interface FbInvoice {
@@ -14,12 +14,24 @@ interface FbInvoice {
   due_date: string;
   customerid?: number;
 }
+interface FbPayment {
+  id?: number;
+  logid?: number;
+  invoiceid?: number | null;
+  amount: { amount: string; code: string };
+  date: string;
+  type?: string;
+  note?: string;
+  vis_state: number;
+}
 interface FbClientInfo { fname?: string; lname?: string; email?: string; mob_phone?: string }
 
 const API = "https://api.freshbooks.com";
 export const AUTHORIZE_URL = "https://auth.freshbooks.com/oauth/authorize";
 export const SCOPES = "user:profile:read user:invoices:read user:clients:read user:payments:read user:payments:write";
-export const WEBHOOK_EVENTS = ["invoice.create", "invoice.update", "invoice.sendByEmail", "invoice.delete"];
+export const INVOICE_EVENTS = ["invoice.create", "invoice.update", "invoice.sendByEmail", "invoice.delete"];
+export const PAYMENT_EVENTS = ["payment.create", "payment.update", "payment.delete"];
+export const WEBHOOK_EVENTS = [...INVOICE_EVENTS, ...PAYMENT_EVENTS];
 
 export interface OAuthApp { clientId: string; clientSecret: string; redirectUri: string }
 
@@ -97,6 +109,16 @@ export function freshBooks(store: Store, app: OAuthApp, accountId: string): Acco
     status: inv.v3_status,
   });
 
+  const toAcctPayment = (p: FbPayment): AcctPayment => ({
+    id: String(p.id ?? p.logid),
+    invoiceId: p.invoiceid ? String(p.invoiceid) : null,
+    cents: toCents(p.amount.amount),
+    date: String(p.date).slice(0, 10),
+    type: p.type ?? "Other",
+    note: p.note ?? "",
+    deleted: p.vis_state !== 0,
+  });
+
   return {
     kind: "freshbooks",
     accountId,
@@ -129,6 +151,16 @@ export function freshBooks(store: Store, app: OAuthApp, accountId: string): Acco
     },
     async deletePayment(id) {
       await call("PUT", `/payments/payments/${encodeURIComponent(id)}`, { payment: { vis_state: 1 } });
+    },
+    async getPayment(id) {
+      const p = (await call("GET", `/payments/payments/${encodeURIComponent(id)}`)).payment as FbPayment;
+      if (!p) throw new ProviderError("FreshBooks returned no payment", false);
+      return toAcctPayment(p);
+    },
+    async listInvoicePayments(invoiceId) {
+      const r = await call("GET", `/payments/payments?search[invoiceid]=${encodeURIComponent(invoiceId)}&per_page=100`);
+      const list = (r.payments ?? []) as FbPayment[];
+      return list.map(toAcctPayment).filter((p) => !p.deleted);
     },
     // Fee booking is not offered for FreshBooks yet (it would be an Other Income entry).
   };

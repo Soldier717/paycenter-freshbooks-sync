@@ -1,5 +1,6 @@
 import { requireAdmin } from "@/lib/admin-session";
 import { listMerchants } from "@/lib/merchants";
+import { WEBHOOK_EVENTS } from "@/lib/freshbooks";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +40,7 @@ export default async function Merchants() {
                 </td>
                 <td>{statusPill(m.status)}</td>
                 <td>{m.accounting === "quickbooks" ? "QuickBooks" : "FreshBooks"} {m.acctConnected ? <span className="pill ok">Connected</span> : <span className="pill warn">Not connected</span>}</td>
-                <td>{m.accounting === "quickbooks" ? <span className="pill">App-level</span> : m.webhooksRegistered >= 4 ? <span className="pill ok">Verified</span> : <span className="pill warn">{m.webhooksRegistered} of 4</span>}</td>
+                <td>{m.accounting === "quickbooks" ? <span className="pill">App-level</span> : m.webhooksRegistered >= WEBHOOK_EVENTS.length ? <span className="pill ok">Verified</span> : <span className="pill warn">{m.webhooksRegistered} of {WEBHOOK_EVENTS.length}</span>}</td>
                 <td>{m.invoices}</td>
                 <td>{m.attention > 0 ? <span className="pill bad">{m.attention} to review</span> : <span className="muted">—</span>}</td>
               </tr>
