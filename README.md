@@ -43,20 +43,22 @@ Held items are listed on each merchant's admin page.
 ### Payments recorded by hand (checks, cash)
 
 Off by default; a per-merchant setting. When on, a payment the merchant records in the accounting system
-(a check, a deposit, cash) is mirrored onto the Pay Center invoice's `payments[]` with our own `externalId`
-(`freshbooks:<account>:payment:<id>`), so the customer's payment link shows the real balance and a fully paid
-invoice stops taking payments. Rules:
+(a check, a deposit, cash) is recorded on Pay Center through Add/Update Payment (`type: check|cash|ach|payment_card`,
+`status: settled`, allocated to the invoice) with our own `externalId` (`freshbooks:<account>:payment:<id>`), so the
+customer's payment link shows the real balance and a fully paid invoice stops taking payments. (Add/Update Invoice's
+`payments[]` is not used: it demands a gateway transaction id a check cannot have.) Rules:
 
 | Situation | What happens |
 | --- | --- |
 | Check recorded in FreshBooks | Pushed to the Pay Center invoice as a payment line ("Check #4521", amount, date). No processing transaction, no fee. |
 | Amount or date edited | Same `externalId`, so Pay Center updates it in place. |
-| Payment deleted or moved | Pay Center invoice is read, the entry dropped, and the rest of the list resent. Nothing else on the invoice is touched; `payments: []` is never sent. |
+| Payment deleted or moved | The same Pay Center payment record is marked `deleted` (by `externalId`); nothing else on the invoice is touched. |
 | The accounting record of a card/ACH payment we posted | Recognised by the ledger and by its note, and skipped. A payment never makes a round trip. |
 | Pay Center's own record of a mirrored payment | Ignored by the payment sync; it is already booked. |
 | Payments on file exceed the invoice total | Held for a person before anything is sent. |
-| Pay Center cannot be read before a removal, or a write times out | Held (`review` / `uncertain`). Never retried on its own. |
-| Invoice already partly paid when first linked | Linked, with the existing payments carried along, so the link opens at the right balance. |
+| Pay Center rejects a write, or a write times out | Held (`review` / `uncertain`) with Pay Center's reason. Retried by the catch-up button, never on its own. |
+| Invoice already partly paid when first linked | Linked, then the existing payments are recorded right after, so the link opens at the right balance. |
+| Existing merchants | **Catch up hand-recorded payments** on the merchant page walks every linked invoice once. |
 
 Registering webhooks adds FreshBooks' `payment.create/update/delete` events; existing merchants pick them up
 with one click of **Register webhooks** (only missing events are registered).

@@ -21,11 +21,11 @@ const rowCols: Record<string, string> = {
 };
 const toExt = (r: any): ExternalPaymentRow => ({
   acctPaymentId: String(r.acct_payment_id), acctInvoiceId: String(r.acct_invoice_id), pcInvoiceId: r.pc_invoice_id,
-  externalId: r.external_id, cents: Number(r.cents), paidOn: r.paid_on, displayName: r.display_name ?? "", state: r.state, reason: r.reason,
+  externalId: r.external_id, cents: Number(r.cents), paidOn: r.paid_on, displayName: r.display_name ?? "", pcPaymentId: r.pc_payment_id ?? null, state: r.state, reason: r.reason,
 });
 const extCols: Record<string, string> = {
   acctPaymentId: "acct_payment_id", acctInvoiceId: "acct_invoice_id", pcInvoiceId: "pc_invoice_id", externalId: "external_id",
-  cents: "cents", paidOn: "paid_on", displayName: "display_name", state: "state", reason: "reason",
+  cents: "cents", paidOn: "paid_on", displayName: "display_name", pcPaymentId: "pc_payment_id", state: "state", reason: "reason",
 };
 const rename = (o: Record<string, unknown>, map: Record<string, string>) =>
   Object.fromEntries(Object.entries(o).map(([k, v]) => [map[k], v]));

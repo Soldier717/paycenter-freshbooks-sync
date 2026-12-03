@@ -33,6 +33,7 @@ export function payCenter(baseUrl: string, siteId: string, token: string): PayCe
     siteId,
     addUpdateInvoice: (body) => call("POST", "/invoice/addUpdate", body),
     getInvoice: (id) => call<PcInvoice>("GET", `/invoice/${encodeURIComponent(id)}`),
+    addUpdatePayment: (body) => call("POST", "/payment/addUpdate", body),
     getPayment: (id) => call<PcPayment>("GET", `/payment/${encodeURIComponent(id)}`),
     listPayments: (after) => call("GET", `/payments${after ? `?updated_after=${encodeURIComponent(after)}` : ""}`),
   };

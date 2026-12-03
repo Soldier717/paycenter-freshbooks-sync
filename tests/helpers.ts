@@ -1,4 +1,4 @@
-import { AcctFeeInput, AcctInvoice, AcctPayment, AcctPaymentInput, Deps, ExternalPaymentRow, InvoiceLink, LedgerRow, PcInvoicePayment, PcPayment, ProviderError, Store, SyncSettings } from "@/lib/types";
+import { AcctFeeInput, AcctInvoice, AcctPayment, AcctPaymentInput, Deps, ExternalPaymentRow, InvoiceLink, LedgerRow, PcPayment, ProviderError, Store, SyncSettings } from "@/lib/types";
 
 export const SITE = "site1";
 
@@ -67,8 +67,9 @@ export function world(overrides: Partial<SyncSettings> = {}, acctOverrides: { fe
   });
   const payments = new Map<string, PcPayment>();
   const pcInvoices: Record<string, unknown>[] = [];
-  /** What Pay Center holds per invoice, keyed by our externalId: the payments[] array behaves like the real API. */
-  const pcPaymentsOnInvoice = new Map<string, PcInvoicePayment[]>();
+  /** External payments Pay Center holds, keyed by our externalId (Add/Update Payment upserts on it). */
+  const pcExternal = new Map<string, Record<string, unknown>>();
+  const pcPaymentCalls: Record<string, unknown>[] = [];
 
   const deps: Deps = {
     store: mem.store,
@@ -118,19 +119,17 @@ export function world(overrides: Partial<SyncSettings> = {}, acctOverrides: { fe
       siteId: SITE,
       addUpdateInvoice: async (body) => {
         pcInvoices.push(body);
-        const key = String(body.externalId);
-        if (Array.isArray(body.payments)) {
-          // Upsert by externalId, like the documented behaviour; omitted = untouched.
-          const cur = pcPaymentsOnInvoice.get(key) ?? [];
-          const incoming = body.payments as PcInvoicePayment[];
-          const merged = body.payments.length === 0 ? [] : incoming.length === 1 && cur.some((c) => c.externalId !== incoming[0].externalId)
-            ? [...cur.filter((c) => c.externalId !== incoming[0].externalId), incoming[0]]
-            : incoming;
-          pcPaymentsOnInvoice.set(key, merged.map((e) => ({ _id: e._id ?? `pcpay-${e.externalId}`, ...e })));
-        }
         return { _id: "pc7", link: "https://pay.example.invalid/abc" };
       },
-      getInvoice: async (id) => ({ _id: id, payments: [...(pcPaymentsOnInvoice.get("freshbooks:acct:7") ?? [])] }),
+      getInvoice: async (id) => ({ _id: id }),
+      addUpdatePayment: async (body) => {
+        pcPaymentCalls.push(body);
+        const key = String(body.externalId);
+        const cur = pcExternal.get(key);
+        const next = { _id: cur?._id ?? `pcpay-${key}`, ...cur, ...body };
+        pcExternal.set(key, next);
+        return { _id: String(next._id), action: cur ? "updated" : "added" };
+      },
       getPayment: async (id) => structuredClone(payments.get(id)!),
       listPayments: async () => ({ records: [...payments.values()], nextUpdatedAfter: "2026-10-12T00:00:00.000Z", recordsReturned: payments.size, limit: 100 }),
     },
@@ -152,5 +151,5 @@ export function world(overrides: Partial<SyncSettings> = {}, acctOverrides: { fe
     return id;
   };
 
-  return { deps, invoice, acctPayments, acctCalls, fees, fail, payments, pcInvoices, pcPaymentsOnInvoice, pay, recordByHand, ...mem };
+  return { deps, invoice, acctPayments, acctCalls, fees, fail, payments, pcInvoices, pcExternal, pcPaymentCalls, pay, recordByHand, ...mem };
 }

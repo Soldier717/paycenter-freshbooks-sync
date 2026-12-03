@@ -80,6 +80,8 @@ export interface ExternalPaymentRow {
   /** YYYY-MM-DD */
   paidOn: string;
   displayName: string;
+  /** Pay Center's id for the mirrored payment, once it has one. */
+  pcPaymentId?: string | null;
   state: ExternalState;
   reason: string | null;
 }
@@ -238,6 +240,8 @@ export interface PayCenterApi {
   siteId: string;
   addUpdateInvoice(body: Record<string, unknown>): Promise<{ _id?: string; link?: string }>;
   getInvoice(id: string): Promise<PcInvoice>;
+  /** Record (or update/delete by externalId) a payment that happened outside Pay Center: a check, cash. */
+  addUpdatePayment(body: Record<string, unknown>): Promise<{ _id?: string; action?: string }>;
   getPayment(id: string): Promise<PcPayment>;
   listPayments(updatedAfter: string | null): Promise<{ records: PcPayment[]; nextUpdatedAfter?: string; recordsReturned?: number; limit?: number }>;
 }
