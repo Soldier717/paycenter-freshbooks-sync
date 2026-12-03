@@ -14,6 +14,7 @@ export function memoryStore() {
     getKv: async (k) => kv.get(k) ?? null,
     setKv: async (k, v) => void kv.set(k, v),
     getLinkByAcct: async (id) => links.find((l) => l.acctInvoiceId === id) ?? null,
+    listLinks: async () => [...links],
     getLinkByPc: async (id) => links.find((l) => l.pcInvoiceId === id) ?? null,
     linkedElsewhere: async () => false,
     insertLink: async (l) => void links.push({ ...l }),

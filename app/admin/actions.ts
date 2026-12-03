@@ -8,7 +8,7 @@ import { ADMIN_COOKIE, adminCookieValue, hasAdminCookie, isAdminSecret } from "@
 import { createMerchant, getMerchant, issueConnectToken, updateMerchant } from "@/lib/merchants";
 import { registerWebhooks } from "@/lib/onboarding";
 import { ensureFeeItem, qbConfigured } from "@/lib/quickbooks";
-import { reconcile, syncInvoice } from "@/lib/sync";
+import { catchUpExternalPayments, reconcile, syncInvoice } from "@/lib/sync";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const pick = <T extends string>(v: string, allowed: readonly T[], fallback: T): T => (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
@@ -147,6 +147,22 @@ export async function registerMerchantWebhooks(form: FormData) {
   } catch (err) {
     if ((err as any)?.digest?.startsWith?.("NEXT_REDIRECT")) throw err;
     back(id, `Could not register webhooks: ${String(err)}`, true);
+  }
+}
+
+export async function catchUpPayments(form: FormData) {
+  await guard();
+  const id = str(form, "id");
+  const m = await getMerchant(id);
+  if (!m) redirect("/admin");
+  try {
+    const r = await catchUpExternalPayments(depsFor(m));
+    if (r.status !== "done") back(id, `Catch-up skipped: ${r.reason}`, true);
+    const counts = Object.entries((r.counts as Record<string, number>) ?? {}).map(([k, v]) => `${v} ${k}`).join(", ") || "nothing to mirror";
+    back(id, `Catch-up done across ${r.invoices} linked invoices: ${counts}.`);
+  } catch (err) {
+    if ((err as any)?.digest?.startsWith?.("NEXT_REDIRECT")) throw err;
+    back(id, `Catch-up failed: ${String(err)}`, true);
   }
 }
 

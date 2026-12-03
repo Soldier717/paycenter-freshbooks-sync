@@ -421,6 +421,37 @@ export async function syncExternalPayment(deps: Deps, acctPaymentId: string, eve
   return { status: existing ? "updated" : "pushed", pcInvoiceId: link.pcInvoiceId, cents: p.cents };
 }
 
+/**
+ * One-time catch-up: walks every linked invoice, reads its payments from the accounting system, and mirrors any
+ * hand-recorded ones Pay Center does not have yet. Safe to repeat; already-mirrored payments are left alone.
+ */
+export async function catchUpExternalPayments(deps: Deps): Promise<Result> {
+  const { store, acct, settings } = deps;
+  if (!settings.externalPayments) return { status: "skipped", reason: "External payment mirroring is off for this merchant" };
+  if (!acct.listInvoicePayments) return { status: "skipped", reason: `${acct.kind} cannot list payments` };
+  const counts: Record<string, number> = {};
+  const bump = (k: string) => (counts[k] = (counts[k] ?? 0) + 1);
+  let invoices = 0;
+  for (const link of await store.listLinks()) {
+    invoices++;
+    let payments: AcctPayment[];
+    try {
+      payments = await acct.listInvoicePayments(link.acctInvoiceId);
+    } catch (err) {
+      await store.log("error", "Catch-up could not read invoice payments", { acctInvoiceId: link.acctInvoiceId, error: String(err) });
+      bump("unreadable");
+      continue;
+    }
+    for (const p of payments) {
+      if (isOurPosting(p)) continue;
+      const r = await syncExternalPayment(deps, p.id, "update");
+      bump(r.status);
+    }
+  }
+  await store.log("info", "Catch-up of hand-recorded payments finished", { invoices, counts });
+  return { status: "done", invoices, counts };
+}
+
 /** Takes one mirrored payment off its Pay Center invoice. Reads the invoice first so nothing else on it is lost. */
 async function removeExternal(deps: Deps, row: ExternalPaymentRow, why: string): Promise<Result> {
   const { store, pc, acct } = deps;

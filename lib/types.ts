@@ -99,6 +99,8 @@ export interface Store {
   setKv(key: string, value: string): Promise<void>;
 
   getLinkByAcct(acctInvoiceId: string): Promise<InvoiceLink | null>;
+  /** Every linked invoice for this merchant, newest first. */
+  listLinks(limit?: number): Promise<InvoiceLink[]>;
   getLinkByPc(pcInvoiceId: string): Promise<InvoiceLink | null>;
   /** True when another merchant on the same Pay Center site created this invoice (sites can be shared). */
   linkedElsewhere(pcInvoiceId: string): Promise<boolean>;

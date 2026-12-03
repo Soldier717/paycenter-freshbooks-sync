@@ -4,7 +4,7 @@ import { pcTokenFor, quickBooksClientFor, storeFor, systemName } from "@/lib/dep
 import { db, getMerchant } from "@/lib/merchants";
 import { connectUrl } from "@/lib/onboarding";
 import { depositAccounts, incomeAccounts, QbAccount, QbItem, serviceItems } from "@/lib/quickbooks";
-import { createFeeItem, makeConnectLink, pushInvoice, recheckPayments, registerMerchantWebhooks, resolveExternal, resolveItem, saveMerchant } from "../../actions";
+import { catchUpPayments, createFeeItem, makeConnectLink, pushInvoice, recheckPayments, registerMerchantWebhooks, resolveExternal, resolveItem, saveMerchant } from "../../actions";
 import { WEBHOOK_EVENTS } from "@/lib/freshbooks";
 import { QuickBooksFields, SettingsFields } from "../settings-fields";
 
@@ -78,6 +78,7 @@ export default async function MerchantPage({ params, searchParams }: { params: P
           <form action={makeConnectLink}><input type="hidden" name="id" value={m.id} /><button className="btn" type="submit">Create a link for the merchant</button></form>
           {tokens && !qb && <form action={registerMerchantWebhooks}><input type="hidden" name="id" value={m.id} /><button className="btn" type="submit">Register webhooks</button></form>}
           {ready && <form action={recheckPayments}><input type="hidden" name="id" value={m.id} /><button className="btn" type="submit">Re-check payments (last 7 days)</button></form>}
+          {ready && m.externalPayments && <form action={catchUpPayments}><input type="hidden" name="id" value={m.id} /><button className="btn" type="submit">Catch up hand-recorded payments</button></form>}
         </div>
         {ready && (
           <form action={pushInvoice} className="row" style={{ marginTop: 12 }}>

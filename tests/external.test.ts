@@ -139,3 +139,18 @@ describe("accounting payment -> Pay Center invoice", () => {
     expect((await syncInvoice(off.deps, "7")).status).toBe("skipped");
   });
 });
+
+describe("catch-up", () => {
+  it("mirrors hand-recorded payments on every linked invoice and skips ours", async () => {
+    const { catchUpExternalPayments } = await import("@/lib/sync");
+    const w = world({ externalPayments: true, recordOn: "captured" });
+    await syncInvoice(w.deps, "7");
+    w.pay({ status: "captured", amount: 3000, allocations: [{ refType: "Invoice", ref: "pc7", amount: 3000 }] });
+    await syncPayment(w.deps, "pay1");
+    w.recordByHand("c1", 2000, { note: "Check #9" });
+    const r = await catchUpExternalPayments(w.deps);
+    expect(r).toMatchObject({ status: "done", invoices: 1, counts: { pushed: 1 } });
+    expect(w.external.get("c1")!.state).toBe("pushed");
+    expect((await catchUpExternalPayments(w.deps)).counts).toEqual({ already_pushed: 1 });
+  });
+});

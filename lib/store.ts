@@ -70,6 +70,10 @@ export function merchantStore(merchantId: string): Store {
       const r = ok(await db().from("invoice_map").select("*").eq("merchant_id", m).eq("fb_invoice_id", id).maybeSingle());
       return r ? toLink(r) : null;
     },
+    async listLinks(limit = 500) {
+      const r = ok(await db().from("invoice_map").select("*").eq("merchant_id", m).order("updated_at", { ascending: false }).limit(limit));
+      return (r ?? []).map(toLink);
+    },
     async getLinkByPc(id) {
       const r = ok(await db().from("invoice_map").select("*").eq("merchant_id", m).eq("pc_invoice_id", id).maybeSingle());
       return r ? toLink(r) : null;
