@@ -167,7 +167,14 @@ export interface AcctPayment {
   deleted: boolean;
 }
 
-export interface AcctCustomer { firstName?: string; lastName?: string; email?: string; mobilePhone?: string }
+export interface AcctCustomer {
+  firstName?: string;
+  lastName?: string;
+  /** Business name on the client record, when there is one. */
+  company?: string;
+  email?: string;
+  mobilePhone?: string;
+}
 
 export interface AcctPaymentInput {
   invoiceId: string;

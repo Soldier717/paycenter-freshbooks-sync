@@ -190,6 +190,7 @@ export function quickBooks(store: Store, app: QbApp, realmId: string, opts: QbOp
       return {
         firstName: c.GivenName || first || "",
         lastName: c.FamilyName || rest.join(" ") || "",
+        company: c.CompanyName || undefined,
         email: c.PrimaryEmailAddr?.Address || undefined,
         mobilePhone: c.Mobile?.FreeFormNumber || undefined,
       };

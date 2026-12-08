@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { easternDate } from "./money";
-import { AcctInvoice, AcctPayment, Deps, ExternalPaymentRow, LedgerRow, PcPayment, ProviderError } from "./types";
+import { AcctCustomer, AcctInvoice, AcctPayment, Deps, ExternalPaymentRow, LedgerRow, PcPayment, ProviderError } from "./types";
 
 const REVERSED = new Set(["returned", "voided", "chargebacked"]);
 /** Attempts that never took money. Nothing to post, nothing to wait for. */
@@ -53,6 +53,16 @@ function fingerprint(body: Record<string, unknown>): string {
   const { webhookUrl: _w, customer: _c, ...core } = body;
   const sorted = Object.entries(core).sort(([a], [b]) => a.localeCompare(b));
   return createHash("sha256").update(JSON.stringify(sorted)).digest("hex");
+}
+
+/**
+ * Pay Center needs a customer account name whenever the contact has no first or last name (a client set up
+ * under a business name or an email only). Send one always so it never has to guess: the business name first,
+ * then the person's name, then the email or phone as a last resort.
+ */
+export function accountNameFor(c: AcctCustomer): string {
+  const person = [c.firstName, c.lastName].map((s) => (s ?? "").trim()).filter(Boolean).join(" ");
+  return ((c.company ?? "").trim() || person || (c.email ?? "").trim() || (c.mobilePhone ?? "").trim()).slice(0, 100);
 }
 
 function invoiceBody(inv: AcctInvoice, kind: string, accountId: string): Record<string, unknown> {
@@ -119,6 +129,7 @@ export async function syncInvoice(deps: Deps, invoiceId: string): Promise<Result
     if (c.email || c.mobilePhone) {
       body.customer = {
         externalId: `${acct.kind}:${acct.accountId}:${inv.customerId}`,
+        accountName: accountNameFor(c),
         primaryContact: { firstName: c.firstName ?? "", lastName: c.lastName ?? "", email: c.email, mobilePhone: c.mobilePhone },
       };
     }
