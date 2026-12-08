@@ -24,7 +24,7 @@ interface FbPayment {
   note?: string;
   vis_state: number;
 }
-interface FbClientInfo { fname?: string; lname?: string; email?: string; mob_phone?: string }
+interface FbClientInfo { fname?: string; lname?: string; organization?: string; email?: string; mob_phone?: string }
 
 const API = "https://api.freshbooks.com";
 export const AUTHORIZE_URL = "https://auth.freshbooks.com/oauth/authorize";
@@ -34,6 +34,19 @@ export const PAYMENT_EVENTS = ["payment.create", "payment.update", "payment.dele
 export const WEBHOOK_EVENTS = [...INVOICE_EVENTS, ...PAYMENT_EVENTS];
 
 export interface OAuthApp { clientId: string; clientSecret: string; redirectUri: string }
+
+/** FreshBooks' own words for a failed call, so the log says why (e.g. an invoice it no longer has). */
+export function errorText(text: string): string {
+  try {
+    const j = JSON.parse(text);
+    const errs: any[] = j?.response?.errors ?? j?.errors ?? [];
+    const msgs = errs.map((e) => [e?.message, e?.errno ? `errno ${e.errno}` : ""].filter(Boolean).join(" ")).filter(Boolean);
+    if (msgs.length) return msgs.join("; ").slice(0, 300);
+    if (typeof j?.error_description === "string") return j.error_description.slice(0, 300);
+    if (typeof j?.message === "string") return j.message.slice(0, 300);
+  } catch { /* not JSON */ }
+  return text.trim().slice(0, 200);
+}
 
 async function raw(method: string, url: string, token: string | null, body?: unknown): Promise<any> {
   let res: Response;
@@ -52,7 +65,10 @@ async function raw(method: string, url: string, token: string | null, body?: unk
     throw new ProviderError("FreshBooks did not respond", false);
   }
   const text = await res.text();
-  if (!res.ok) throw new ProviderError(`HTTP ${res.status}`, res.status >= 400 && res.status < 500, res.status);
+  if (!res.ok) {
+    const why = errorText(text);
+    throw new ProviderError(`HTTP ${res.status}${why ? `: ${why}` : ""}`, res.status >= 400 && res.status < 500, res.status);
+  }
   try {
     return text ? JSON.parse(text) : {};
   } catch {
@@ -129,7 +145,7 @@ export function freshBooks(store: Store, app: OAuthApp, accountId: string): Acco
     },
     async getCustomer(id) {
       const c = ((await call("GET", `/users/clients/${encodeURIComponent(id)}`)).client ?? {}) as FbClientInfo;
-      return { firstName: c.fname, lastName: c.lname, email: c.email, mobilePhone: c.mob_phone };
+      return { firstName: c.fname, lastName: c.lname, company: c.organization, email: c.email, mobilePhone: c.mob_phone };
     },
     async createPayment(input) {
       const p = (await call("POST", "/payments/payments", {

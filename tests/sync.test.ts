@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { webhookSignature } from "@/lib/freshbooks";
+import { errorText, webhookSignature } from "@/lib/freshbooks";
 import { easternDate, toCents, toDecimal } from "@/lib/money";
 import { reconcile, syncInvoice, syncPayment } from "@/lib/sync";
 import { ProviderError } from "@/lib/types";
@@ -19,7 +19,21 @@ describe("invoice -> Pay Center", () => {
   it("sends the customer only in customer mode", async () => {
     const w = world({ notifyMode: "customer" });
     await syncInvoice(w.deps, "7");
-    expect(w.pcInvoices[0]).toMatchObject({ customer: { primaryContact: { email: "pat@example.invalid" } } });
+    expect(w.pcInvoices[0]).toMatchObject({ customer: { accountName: "Pat Lee", primaryContact: { email: "pat@example.invalid" } } });
+  });
+
+  it("names the Pay Center account for a client with no first or last name", async () => {
+    const w = world({ notifyMode: "customer" });
+    w.deps.acct.getCustomer = async () => ({ firstName: "", lastName: "", company: "Acme Roofing", email: "ap@example.invalid" });
+    expect((await syncInvoice(w.deps, "7")).status).toBe("linked");
+    expect(w.pcInvoices[0]).toMatchObject({ customer: { accountName: "Acme Roofing", primaryContact: { firstName: "", lastName: "" } } });
+  });
+
+  it("falls back to the email when a client has no names at all", async () => {
+    const w = world({ notifyMode: "customer" });
+    w.deps.acct.getCustomer = async () => ({ email: "only@example.invalid" });
+    await syncInvoice(w.deps, "7");
+    expect(w.pcInvoices[0]).toMatchObject({ customer: { accountName: "only@example.invalid" } });
   });
 
   it("skips drafts, partly paid, non-USD and deleted invoices", async () => {
@@ -257,5 +271,13 @@ describe("reconcile and helpers", () => {
       ["business_id", "6543"], ["identity_id", "1234"], ["user_id", "1"],
     ];
     expect(webhookSignature(params, "scADVVi5QuKuj5qTjVkbJNYQe7V7USpGd")).toBe("/S03vyYmI7CekM4YXBHUhs9o5rnMtqGLrW3aA8S9gPc=");
+  });
+});
+
+describe("FreshBooks error text", () => {
+  it("keeps FreshBooks' reason for a failed call", () => {
+    expect(errorText(JSON.stringify({ response: { errors: [{ errno: 1012, field: "invoiceid", message: "Invoice not found." }] } }))).toBe("Invoice not found. errno 1012");
+    expect(errorText("")).toBe("");
+    expect(errorText("<html>bad gateway</html>")).toBe("<html>bad gateway</html>");
   });
 });
